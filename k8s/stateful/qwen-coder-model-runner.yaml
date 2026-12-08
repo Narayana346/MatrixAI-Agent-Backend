@@ -15,6 +15,15 @@
 # in place at /models/bundles/sha256/<hash>/model/model.gguf, offset found by
 # parsing the GGUF header). If this blob is ever deleted/re-pulled, the patch
 # is lost and must be reapplied by hand before the pod will run safely.
+#
+# Even with that patch, llama-server's actual RSS at ctx-size 32768 is
+# ~12.2GiB (model weights + unified KV pool), measured by exec'ing in and
+# running `ps`/`kubectl top`. That's already above the old 8Gi request and
+# uncomfortably close to the old 16Gi limit, so any extra batching overhead
+# under concurrent requests was enough to get the container silently
+# SIGKILLed (containerd reports it as exit 255 / reason "Unknown" rather
+# than "OOMKilled" on this cluster, which obscured the cause). Resources
+# below are sized with headroom above that measured steady-state RSS.
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -72,9 +81,9 @@ spec:
           resources:
             requests:
               cpu: 1000m
-              memory: 8Gi
+              memory: 13Gi
             limits:
-              memory: 16Gi
+              memory: 20Gi
           readinessProbe:
             httpGet:
               path: /engines/status
