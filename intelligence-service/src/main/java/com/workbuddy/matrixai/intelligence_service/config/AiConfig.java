@@ -42,10 +42,12 @@ public class AiConfig {
                 .build();
     }
 
-    // Self-hosted Qwen Coder model (Docker Model Runner's OpenAI-compatible API — see
-    // k8s/stateful/qwen-coder-model-runner.yaml). Unlike the fallback client above, this
-    // talks to a completely different host than the OpenRouter-backed primary client, so
-    // it needs its own OpenAiApi/OpenAiChatModel rather than a mutate() of the primary one.
+    // Self-hosted models via Ollama's OpenAI-compatible API (see k8s/stateful/ollama.yaml).
+    // Unlike the fallback client above, this talks to a completely different host than the
+    // OpenRouter-backed primary client, so it needs its own OpenAiApi/OpenAiChatModel rather
+    // than a mutate() of the primary one. Ollama serves several models off this one host, so
+    // the model id is only a default here — AiGenerationServiceImpl overrides it per-request
+    // to whichever local model the caller selected (see LocalModelProperties#models).
     @Bean
     @Qualifier("localChatClient")
     public ChatClient localChatClient(LocalModelProperties localModelProperties) {
@@ -57,7 +59,9 @@ public class AiConfig {
 
         OpenAiChatModel localModel = OpenAiChatModel.builder()
                 .openAiApi(localApi)
-                .defaultOptions(OpenAiChatOptions.builder().model(localModelProperties.getModelId()).build())
+                .defaultOptions(OpenAiChatOptions.builder()
+                        .model(localModelProperties.getModels().get(0).getModelId())
+                        .build())
                 .build();
 
         return ChatClient.builder(localModel)

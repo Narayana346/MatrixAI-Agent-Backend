@@ -89,13 +89,15 @@ public class AiGenerationServiceImpl implements AiGenerationService {
         AtomicReference<Long> endTime = new AtomicReference<>(0L);
         AtomicReference<Usage> usageRef = new AtomicReference<>();
 
-        // The local model is served off a separate OpenAiChatModel pointed at a different
-        // host (see AiConfig#localChatClient), so it can't be reached by passing its id as
-        // a model override on the OpenRouter-backed primary client the way other models are.
+        // Local models are served off a separate OpenAiChatModel pointed at a different
+        // host (see AiConfig#localChatClient), so they can't be reached by passing their id
+        // as a model override on the OpenRouter-backed primary client the way other models
+        // are. Ollama hosts several local models on that one client, so the selected one is
+        // still passed through as a per-request model override either way.
         boolean useLocalModel = localModelProperties.isEnabled()
-                && localModelProperties.getModelId().equals(selectedModel);
+                && localModelProperties.isLocalModel(selectedModel);
         ChatClient targetClient = useLocalModel ? localChatClient : chatClient;
-        String modelOverride = useLocalModel ? null : selectedModel;
+        String modelOverride = selectedModel;
 
         return streamFrom(targetClient, modelOverride, userMessage, projectId, advisorParams, codeGenerationTools,
                 chatSession, userId, fullResponseBuffer, startTime, endTime, usageRef)

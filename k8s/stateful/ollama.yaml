@@ -1,0 +1,37 @@
+# k8s/stateful/ollama.yaml
+#
+# Points the cluster at the Ollama instance already running directly on
+# agx_main (outside Kubernetes, listening on 0.0.0.0:11434) instead of running
+# a model server as a pod. Replaces the old Docker Model Runner Deployment
+# (qwen-coder-model-runner): DMR sized its KV cache straight off the GGUF's
+# declared context length, which needed a hand-patched model blob and still
+# OOM-crashed repeatedly under load (see git history). Ollama manages its own
+# model memory and is already stable on this box outside the cluster, so
+# there's nothing left here to run as a pod — just a Service+Endpoints pair
+# that lets in-cluster pods reach it by a stable DNS name
+# (ollama.matrix-core.svc.cluster.local:11434) instead of hardcoding the
+# node's LAN IP into application config.
+#
+# If agx_main's LAN IP (currently 192.168.1.191) ever changes, update the
+# Endpoints address below to match. There's no pod selector here on purpose —
+# the backing address is the host, not something scheduled by Kubernetes.
+apiVersion: v1
+kind: Service
+metadata:
+  name: ollama
+  namespace: matrix-core
+spec:
+  ports:
+    - port: 11434
+      targetPort: 11434
+---
+apiVersion: v1
+kind: Endpoints
+metadata:
+  name: ollama
+  namespace: matrix-core
+subsets:
+  - addresses:
+      - ip: 192.168.1.191
+    ports:
+      - port: 11434

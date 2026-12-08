@@ -1,32 +1,55 @@
 package com.workbuddy.matrixai.intelligence_service.config;
 
+import lombok.AllArgsConstructor;
 import lombok.Data;
+import lombok.NoArgsConstructor;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 
-// Settings for the self-hosted local model, served through Docker Model
-// Runner's OpenAI-compatible API (see k8s/stateful/qwen-coder-model-runner.yaml).
-// Shared by AiConfig (builds the client), AiGenerationServiceImpl (routes to it)
-// and ChatController (lists it alongside the OpenRouter catalog).
+import java.util.List;
+
+// Settings for the self-hosted local models, served through the Ollama instance
+// already running on agx_main (see k8s/stateful/ollama.yaml for the in-cluster
+// Service that points at it). Replaces the earlier single-model Docker Model
+// Runner setup (DMR had its own KV-cache-sizing OOM problems and 12+ crash
+// restarts under load; Ollama manages its own model memory instead).
+// Shared by AiConfig (builds the client), AiGenerationServiceImpl (routes to it,
+// picking the specific model per request) and ChatController (lists all of them
+// alongside the OpenRouter catalog).
 //
-// Llama-3.1-8B-Instruct, not a Qwen Coder model: Qwen2.5-Coder never returns a
-// structured tool_calls response from this llama.cpp build (confirmed even with
-// tool_choice=required), and Hermes-2-Pro's function-calling format isn't driven
-// by the OpenAI "tools" field at all (it needs a hand-built system prompt and
-// text-based <tool_call> parsing). Llama-3.1's own chat template has real
-// {% if tools %} support and reliably returns finish_reason=tool_calls.
-// Its GGUF declares a 131072-token context, which DMR sizes the KV cache to
-// (~16GiB) regardless of contextLength below, causing an OOM — the cached blob
-// on the PVC has had its embedded llama.context_length metadata binary-patched
-// to 32768 to fix this. If this model is ever re-pulled fresh (e.g. PVC/blob
-// deleted), that patch is lost and must be reapplied by hand.
+// All models share one Ollama host/API, so there's a single OpenAiApi/baseUrl —
+// the model id itself is sent per-request (see AiConfig#localChatClient and
+// AiGenerationServiceImpl's modelOverride), not baked into the client.
+//
+// Deliberately excludes "qwen2.5-coder:7b", also pulled on that Ollama instance:
+// verified by hand (curl .../v1/chat/completions with a "tools" payload) that it
+// answers tool-call requests as plain-text JSON in `content` with
+// finish_reason=stop, not a structured `tool_calls` array — the same failure
+// mode the old DMR setup hit. Every model listed here was confirmed to return
+// a proper `tool_calls` + finish_reason=tool_calls response instead, since
+// CodeGenerationTools depends on that for every request.
 @Data
 @ConfigurationProperties(prefix = "ai.chat.local")
 public class LocalModelProperties {
-    private boolean enabled = false;
-    private String modelId = "hf.co/unsloth/Llama-3.1-8B-Instruct-GGUF:Q4_K_M";
-    private String displayName = "Llama 3.1 8B (Local)";
-    private String baseUrl = "http://localhost:12434";
-    private String completionsPath = "/engines/v1/chat/completions";
-    private String apiKey = "docker-model-runner";
-    private Integer contextLength = 32768;
+    private boolean enabled = true;
+    private String baseUrl = "http://ollama.matrix-core.svc.cluster.local:11434";
+    private String completionsPath = "/v1/chat/completions";
+    private String apiKey = "ollama";
+    private List<LocalModel> models = List.of(
+            new LocalModel("qwen3:8b", "Qwen3 8B (Local)", 40960),
+            new LocalModel("qwen3:14b", "Qwen3 14B (Local)", 40960),
+            new LocalModel("qwen3:32b-q4_K_M", "Qwen3 32B (Local)", 40960)
+    );
+
+    public boolean isLocalModel(String modelId) {
+        return modelId != null && models.stream().anyMatch(m -> m.getModelId().equals(modelId));
+    }
+
+    @Data
+    @NoArgsConstructor
+    @AllArgsConstructor
+    public static class LocalModel {
+        private String modelId;
+        private String displayName;
+        private Integer contextLength;
+    }
 }

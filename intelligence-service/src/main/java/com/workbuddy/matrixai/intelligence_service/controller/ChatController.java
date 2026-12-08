@@ -43,14 +43,14 @@ public class ChatController {
         List<OpenRouterModelInfo> models = new ArrayList<>(openRouterModelService.listModels());
 
         if (localModelProperties.isEnabled()) {
-            models.add(new OpenRouterModelInfo(
-                    localModelProperties.getModelId(),
-                    localModelProperties.getDisplayName(),
-                    localModelProperties.getContextLength(),
+            localModelProperties.getModels().forEach(model -> models.add(new OpenRouterModelInfo(
+                    model.getModelId(),
+                    model.getDisplayName(),
+                    model.getContextLength(),
                     true,
                     0.0,
                     0.0
-            ));
+            )));
         }
 
         return ResponseEntity.ok(models);
