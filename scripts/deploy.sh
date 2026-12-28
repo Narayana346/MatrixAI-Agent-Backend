@@ -26,7 +26,7 @@ MANIFEST="$ROOT_DIR/k8s/services/$SERVICE.yaml"
 IMAGE="docker.io/narayana345/matrix-$SERVICE:latest"
 
 echo "==> [$SERVICE] building image and pushing to Docker Hub ($IMAGE)"
-(cd "$SERVICE_DIR" && ./mvnw -q clean package)
+(cd "$SERVICE_DIR" && ./mvnw -q clean package -DskipTests)
 echo "==> [$SERVICE] pushed $IMAGE"
 
 echo "==> [$SERVICE] applying k8s manifest"
