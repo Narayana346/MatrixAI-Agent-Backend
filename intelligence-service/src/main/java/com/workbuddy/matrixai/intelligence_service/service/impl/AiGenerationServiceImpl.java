@@ -137,6 +137,9 @@ public class AiGenerationServiceImpl implements AiGenerationService {
             requestSpec = requestSpec.options(OpenAiChatOptions.builder().model(modelOverride).build());
         }
 
+        log.info("LLM request - projectId: {}, model: {}, systemPrompt: {}, userMessage: {}",
+                projectId, modelOverride, PromptUtils.CODE_GENERATION_SYSTEM_PROMPT, userMessage);
+
         return requestSpec
                 .stream()
                 .chatResponse()
@@ -161,6 +164,8 @@ public class AiGenerationServiceImpl implements AiGenerationService {
 
                 })
                 .doOnComplete(() -> {
+                    log.info("LLM response - projectId: {}, body: {}", projectId, fullResponseBuffer);
+
                     Schedulers.boundedElastic().schedule(() -> {
 //                        parseAndSaveFiles(fullResponseBuffer.toString(), projectId);
 
