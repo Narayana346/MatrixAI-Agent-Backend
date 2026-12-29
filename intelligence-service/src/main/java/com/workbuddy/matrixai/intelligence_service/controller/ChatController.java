@@ -12,6 +12,7 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.codec.ServerSentEvent;
+import org.springframework.stereotype.Repository;
 import org.springframework.web.bind.annotation.*;
 import reactor.core.publisher.Flux;
 
@@ -61,5 +62,10 @@ public class ChatController {
             @PathVariable Long projectId) {
 
         return ResponseEntity.ok(chatService.getProjectChatHistory(projectId));
+    }
+    @DeleteMapping("/projects/{projectId}/chat-history")
+    public ResponseEntity<Void> deleteChatHistory(@PathVariable Long projectId){
+        chatService.deleteProjectChatHistory(projectId);
+        return ResponseEntity.noContent().build();
     }
 }

@@ -4,7 +4,9 @@ import com.workbuddy.matrixai.intelligence_service.entity.ChatMessage;
 import com.workbuddy.matrixai.intelligence_service.entity.ChatSession;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
 
 import java.util.List;
 
@@ -22,6 +24,10 @@ public interface ChatMessageRepository extends JpaRepository<ChatMessage, Long> 
     // and pulling events here would N+1 on every chat turn instead of just the history view.
     @Query("SELECT m FROM ChatMessage m WHERE m.chatSession = :chatSession")
     List<ChatMessage> findRecentByChatSession(ChatSession chatSession, Pageable pageable);
+
+    @Modifying
+    @Query("DELETE FROM ChatMessage m WHERE m.chatSession.id.projectId = :projectId")
+    void deleteByProjectId(@Param("projectId") Long projectId);
 }
 
 

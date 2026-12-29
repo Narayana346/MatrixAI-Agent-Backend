@@ -6,9 +6,11 @@ import com.workbuddy.matrixai.intelligence_service.entity.ChatMessage;
 import com.workbuddy.matrixai.intelligence_service.entity.ChatSession;
 import com.workbuddy.matrixai.intelligence_service.entity.ChatSessionId;
 import com.workbuddy.matrixai.intelligence_service.mapper.ChatMapper;
+import com.workbuddy.matrixai.intelligence_service.repository.ChatEventRepository;
 import com.workbuddy.matrixai.intelligence_service.repository.ChatMessageRepository;
 import com.workbuddy.matrixai.intelligence_service.repository.ChatSessionRepository;
 import com.workbuddy.matrixai.intelligence_service.service.ChatService;
+import jakarta.transaction.Transactional;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -22,6 +24,7 @@ public class ChatServiceImpl implements ChatService {
 
     private final ChatMessageRepository chatMessageRepository;
     private final ChatSessionRepository chatSessionRepository;
+    private final ChatEventRepository chatEventRepository;
     private final AuthUtil authUtil;
     private final ChatMapper chatMapper;
 
@@ -36,5 +39,17 @@ public class ChatServiceImpl implements ChatService {
         List<ChatMessage> chatMessageList = chatMessageRepository.findByChatSession(chatSession);
 
         return chatMapper.fromListOfChatMessage(chatMessageList);
+    }
+
+    @Override
+    @Transactional
+    public void deleteProjectChatHistory(Long projectId) {
+        Long userId = authUtil.getCurrentUserId();
+        ChatSessionId chatSessionId = new ChatSessionId(projectId, userId);
+        chatEventRepository.deleteByProjectId(projectId);
+        chatMessageRepository.deleteByProjectId(projectId);
+        chatSessionRepository.deleteByProjectId(projectId);
+        chatEventRepository.deleteByChatSessionId(chatSessionId);
+        log.info("Deleted chat history for project {}", projectId);
     }
 }

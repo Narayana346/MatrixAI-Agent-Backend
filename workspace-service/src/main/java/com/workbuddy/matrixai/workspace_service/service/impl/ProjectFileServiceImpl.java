@@ -11,8 +11,14 @@ import com.workbuddy.matrixai.workspace_service.repository.ProjectFileRepository
 import com.workbuddy.matrixai.workspace_service.repository.ProjectRepository;
 import com.workbuddy.matrixai.workspace_service.service.ProjectFileService;
 import io.minio.GetObjectArgs;
+import io.minio.ListObjectsArgs;
 import io.minio.MinioClient;
 import io.minio.PutObjectArgs;
+import io.minio.RemoveObjectsArgs;
+import io.minio.Result;
+import io.minio.messages.DeleteError;
+import io.minio.messages.DeleteObject;
+import io.minio.messages.Item;
 import jakarta.transaction.Transactional;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -25,6 +31,7 @@ import java.io.InputStream;
 import java.net.URLConnection;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.List;
 
 @Service
@@ -107,6 +114,46 @@ public class ProjectFileServiceImpl implements ProjectFileService {
             throw new RuntimeException("File save failed", e);
         }
 
+    }
+
+    @Override
+    @Transactional
+    public void deleteProjectFiles(Long projectId) {
+        String prefix = projectId + "/";
+
+        try {
+            Iterable<Result<Item>> listing = minioClient.listObjects(
+                    ListObjectsArgs.builder()
+                            .bucket(projectBucket)
+                            .prefix(prefix)
+                            .recursive(true)
+                            .build());
+
+            List<DeleteObject> objectsToDelete = new ArrayList<>();
+            for (Result<Item> result : listing) {
+                objectsToDelete.add(new DeleteObject(result.get().objectName()));
+            }
+
+            if (!objectsToDelete.isEmpty()) {
+                Iterable<Result<DeleteError>> deleteResults = minioClient.removeObjects(
+                        RemoveObjectsArgs.builder()
+                                .bucket(projectBucket)
+                                .objects(objectsToDelete)
+                                .build());
+
+                for (Result<DeleteError> deleteResult : deleteResults) {
+                    DeleteError error = deleteResult.get();
+                    log.error("Failed to delete object {} from bucket {}: {}",
+                            error.objectName(), projectBucket, error.message());
+                }
+            }
+
+            projectFileRepository.deleteByProjectId(projectId);
+            log.info("Deleted {} MinIO object(s) for project {}", objectsToDelete.size(), projectId);
+        } catch (Exception e) {
+            log.error("Failed to delete files for project {}", projectId, e);
+            throw new RuntimeException("Failed to delete project files", e);
+        }
     }
 
     private String determineContentType(String path) {

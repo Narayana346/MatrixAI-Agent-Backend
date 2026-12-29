@@ -8,4 +8,7 @@ import java.util.List;
 public interface ChatService {
 
     List<ChatResponse> getProjectChatHistory(Long projectId);
+
+    void deleteProjectChatHistory(Long projectId);
+
 }

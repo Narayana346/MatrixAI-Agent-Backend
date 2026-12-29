@@ -7,6 +7,7 @@ import com.workbuddy.matrixai.common_lib.error.BadRequestException;
 import com.workbuddy.matrixai.common_lib.error.ResourceNotFoundException;
 import com.workbuddy.matrixai.common_lib.security.AuthUtil;
 import com.workbuddy.matrixai.workspace_service.client.AccountClient;
+import com.workbuddy.matrixai.workspace_service.client.IntelligenceClient;
 import com.workbuddy.matrixai.workspace_service.dto.project.ProjectRequest;
 import com.workbuddy.matrixai.workspace_service.dto.project.ProjectResponse;
 import com.workbuddy.matrixai.workspace_service.dto.project.ProjectSummaryResponse;
@@ -17,6 +18,7 @@ import com.workbuddy.matrixai.workspace_service.mapper.ProjectMapper;
 import com.workbuddy.matrixai.workspace_service.repository.ProjectMemberRepository;
 import com.workbuddy.matrixai.workspace_service.repository.ProjectRepository;
 import com.workbuddy.matrixai.workspace_service.security.SecurityExpressions;
+import com.workbuddy.matrixai.workspace_service.service.ProjectFileService;
 import com.workbuddy.matrixai.workspace_service.service.ProjectService;
 import com.workbuddy.matrixai.workspace_service.service.ProjectTemplateService;
 import jakarta.transaction.Transactional;
@@ -41,6 +43,8 @@ public class ProjectServiceImpl implements ProjectService {
     AuthUtil authUtil;
     ProjectTemplateService projectTemplateService;
     AccountClient accountClient;
+    IntelligenceClient intelligenceClient;
+    ProjectFileService projectFileService;
     SecurityExpressions securityExpressions;
 
     @Override
@@ -111,8 +115,11 @@ public class ProjectServiceImpl implements ProjectService {
         Long userId = authUtil.getCurrentUserId();
         Project project = getAccessibleProjectById(projectId, userId);
 
-        project.setDeletedAt(Instant.now());
-        projectRepository.save(project);
+//        project.setDeletedAt(Instant.now());
+//        projectRepository.save(project);
+        projectRepository.delete(project);
+        intelligenceClient.deleteProjectChatHistory(projectId);
+        projectFileService.deleteProjectFiles(projectId);
     }
 
     @Override
