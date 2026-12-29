@@ -1,6 +1,8 @@
 package com.workbuddy.matrixai.intelligence_service.config;
 
+import com.workbuddy.matrixai.intelligence_service.llm.JpaChatMemory;
 import org.springframework.ai.chat.client.ChatClient;
+import org.springframework.ai.chat.client.advisor.MessageChatMemoryAdvisor;
 import org.springframework.ai.chat.client.advisor.SimpleLoggerAdvisor;
 import org.springframework.ai.openai.OpenAiChatModel;
 import org.springframework.ai.openai.OpenAiChatOptions;
@@ -24,6 +26,14 @@ public class AiConfig {
                         new SimpleLoggerAdvisor()
                 )
                 .build();
+    }
+
+    // Replays prior turns of the current chat session (read from chat_messages via
+    // JpaChatMemory) into the prompt, keyed per-request by the ChatMemory.CONVERSATION_ID
+    // advisor param that AiGenerationServiceImpl sets to "<projectId>:<userId>".
+    @Bean
+    public MessageChatMemoryAdvisor messageChatMemoryAdvisor(JpaChatMemory jpaChatMemory) {
+        return MessageChatMemoryAdvisor.builder(jpaChatMemory).build();
     }
 
     // Low-latency free-tier fallback for when the primary configured model is rate-limited

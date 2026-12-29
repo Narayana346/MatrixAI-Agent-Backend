@@ -2,6 +2,7 @@ package com.workbuddy.matrixai.workspace_service.consumer;
 
 import com.workbuddy.matrixai.common_lib.event.FileStoreRequestEvent;
 import com.workbuddy.matrixai.common_lib.event.FileStoreResponseEvent;
+import com.workbuddy.matrixai.common_lib.security.AuthUtil;
 import com.workbuddy.matrixai.workspace_service.entity.ProcessedEvent;
 import com.workbuddy.matrixai.workspace_service.repository.ProcessedEventRepository;
 import com.workbuddy.matrixai.workspace_service.service.ProjectFileService;
@@ -22,6 +23,7 @@ public class FileStorageConsumer {
     private final ProjectFileService projectFileService;
     private final ProcessedEventRepository processedEventRepository;
     private final KafkaTemplate<String, Object> kafkaTemplate;
+    private final AuthUtil authUtil;
 
     @Transactional
     @KafkaListener(topics = "file-storage-request-event", groupId = "workspace-group")
@@ -37,7 +39,10 @@ public class FileStorageConsumer {
         try {
             log.info("Saving file: {}", requestEvent.filePath());
 
-            projectFileService.saveFile(requestEvent.projectId(), requestEvent.filePath(), requestEvent.content());
+            authUtil.runAs(requestEvent.jwtToken(), () -> {
+                projectFileService.saveFile(requestEvent.projectId(), requestEvent.filePath(), requestEvent.content());
+                return null;
+            });
             processedEventRepository.save(new ProcessedEvent(
                     requestEvent.sagaId(), LocalDateTime.now()
             ));

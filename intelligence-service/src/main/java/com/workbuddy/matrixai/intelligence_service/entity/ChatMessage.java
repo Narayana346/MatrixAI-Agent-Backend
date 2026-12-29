@@ -39,8 +39,11 @@ public class ChatMessage {
     @OrderBy("sequenceOrder ASC")
     List<ChatEvent> events; // empty unless ASSISTANT role
 
+    // USER: the user's prompt. ASSISTANT: the raw LLM output for the turn (parsed into
+    // the events below for display, but kept here verbatim too so JpaChatMemory can
+    // replay it as conversation history on later turns).
     @Column(columnDefinition = "text")
-    String content; // NULL unless USER role
+    String content;
 
     Integer tokensUsed = 0;
 

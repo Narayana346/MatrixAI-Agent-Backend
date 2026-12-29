@@ -25,6 +25,8 @@ import com.workbuddy.matrixai.intelligence_service.service.UsageService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.ai.chat.client.ChatClient;
+import org.springframework.ai.chat.client.advisor.MessageChatMemoryAdvisor;
+import org.springframework.ai.chat.memory.ChatMemory;
 import org.springframework.ai.chat.metadata.Usage;
 import org.springframework.ai.openai.OpenAiChatOptions;
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -54,6 +56,7 @@ public class AiGenerationServiceImpl implements AiGenerationService {
     private final LocalModelProperties localModelProperties;
     private final AuthUtil authUtil;
     private final FileTreeContextAdvisor fileTreeContextAdvisor;
+    private final MessageChatMemoryAdvisor messageChatMemoryAdvisor;
     private final ChatSessionRepository chatSessionRepository;
     private final LlmResponseParser llmResponseParser;
     private final ChatMessageRepository chatMessageRepository;
@@ -79,7 +82,10 @@ public class AiGenerationServiceImpl implements AiGenerationService {
         Map<String, Object> advisorParams = Map.of(
                 "userId", userId,
                 "projectId", projectId,
-                "jwtToken", jwtToken
+                "jwtToken", jwtToken,
+                // Read by MessageChatMemoryAdvisor/JpaChatMemory to scope history to this
+                // project+user's chat session - see JpaChatMemory#parseConversationId.
+                ChatMemory.CONVERSATION_ID, projectId + ":" + userId
         );
 
         CodeGenerationTools codeGenerationTools = new CodeGenerationTools(projectId, workspaceClient, authUtil, jwtToken);
@@ -100,7 +106,7 @@ public class AiGenerationServiceImpl implements AiGenerationService {
         String modelOverride = selectedModel;
 
         return streamFrom(targetClient, modelOverride, userMessage, projectId, advisorParams, codeGenerationTools,
-                chatSession, userId, fullResponseBuffer, startTime, endTime, usageRef)
+                chatSession, userId, jwtToken, fullResponseBuffer, startTime, endTime, usageRef)
                 .onErrorResume(error -> {
                     // Only retry on the fallback model if the primary one failed before
                     // producing any output (e.g. an upfront 429) — restarting after a
@@ -114,13 +120,13 @@ public class AiGenerationServiceImpl implements AiGenerationService {
                     // The fallback client always uses its own dedicated low-latency model,
                     // regardless of what the user selected — that's the whole point of a fallback.
                     return streamFrom(fallbackChatClient, null, userMessage, projectId, advisorParams, codeGenerationTools,
-                            chatSession, userId, fullResponseBuffer, startTime, endTime, usageRef);
+                            chatSession, userId, jwtToken, fullResponseBuffer, startTime, endTime, usageRef);
                 });
     }
 
     private Flux<StreamResponse> streamFrom(ChatClient client, String modelOverride, String userMessage, Long projectId,
                                              Map<String, Object> advisorParams, CodeGenerationTools codeGenerationTools,
-                                             ChatSession chatSession, Long userId, StringBuilder fullResponseBuffer,
+                                             ChatSession chatSession, Long userId, String jwtToken, StringBuilder fullResponseBuffer,
                                              AtomicReference<Long> startTime, AtomicReference<Long> endTime,
                                              AtomicReference<Usage> usageRef) {
         ChatClient.ChatClientRequestSpec requestSpec = client.prompt()
@@ -129,7 +135,11 @@ public class AiGenerationServiceImpl implements AiGenerationService {
                 .tools(codeGenerationTools)
                 .advisors(advisorSpec -> {
                             advisorSpec.params(advisorParams);
-                            advisorSpec.advisors(fileTreeContextAdvisor);
+                            // Order doesn't need to be pinned: MessageChatMemoryAdvisor's
+                            // default order runs it before FileTreeContextAdvisor, so history
+                            // lands right after the system prompt and the (always-current)
+                            // file tree still ends up right before the new user message.
+                            advisorSpec.advisors(messageChatMemoryAdvisor, fileTreeContextAdvisor);
                         }
                 );
 
@@ -137,8 +147,11 @@ public class AiGenerationServiceImpl implements AiGenerationService {
             requestSpec = requestSpec.options(OpenAiChatOptions.builder().model(modelOverride).build());
         }
 
-        log.info("LLM request - projectId: {}, model: {}, systemPrompt: {}, userMessage: {}",
-                projectId, modelOverride, PromptUtils.CODE_GENERATION_SYSTEM_PROMPT, userMessage);
+        // jwtToken is deliberately excluded from advisorParams here - never log credentials.
+        log.info("LLM request - projectId: {}, model: {}, systemPrompt: {}, userMessage: {}, advisorParams: {}",
+                projectId, modelOverride, PromptUtils.CODE_GENERATION_SYSTEM_PROMPT, userMessage,
+                Map.of("userId", advisorParams.get("userId"), "projectId", advisorParams.get("projectId"),
+                        ChatMemory.CONVERSATION_ID, advisorParams.get(ChatMemory.CONVERSATION_ID)));
 
         return requestSpec
                 .stream()
@@ -170,7 +183,7 @@ public class AiGenerationServiceImpl implements AiGenerationService {
 //                        parseAndSaveFiles(fullResponseBuffer.toString(), projectId);
 
                         long duration = (endTime.get() - startTime.get()) /  1000;
-                        finalizeChats(userMessage, chatSession, fullResponseBuffer.toString(), duration, usageRef.get(), userId);
+                        finalizeChats(userMessage, chatSession, fullResponseBuffer.toString(), duration, usageRef.get(), userId, jwtToken);
                     });
                 })
                 .doOnError(error -> log.warn("Error during streaming for projectId: {}: {}", projectId, error.getMessage()))
@@ -183,7 +196,7 @@ public class AiGenerationServiceImpl implements AiGenerationService {
                 });
     }
 
-    private void finalizeChats(String userMessage, ChatSession chatSession, String fullText, Long duration, Usage usage, Long userId) {
+    private void finalizeChats(String userMessage, ChatSession chatSession, String fullText, Long duration, Usage usage, Long userId, String jwtToken) {
         Long projectId = chatSession.getId().getProjectId();
 
         if(usage != null) {
@@ -203,7 +216,10 @@ public class AiGenerationServiceImpl implements AiGenerationService {
 
         ChatMessage assistantChatMessage = ChatMessage.builder()
                 .role(MessageRole.ASSISTANT)
-                .content("Assistant Message here...")
+                // Raw LLM output, not just a display value: JpaChatMemory replays this back
+                // as the assistant's turn on the next request, so later turns still see
+                // exactly what the model said (including its <tool>/<file> tags).
+                .content(fullText)
                 .chatSession(chatSession)
                 .tokensUsed(usage.getCompletionTokens())
                 .build();
@@ -229,7 +245,8 @@ public class AiGenerationServiceImpl implements AiGenerationService {
                             sagaId,
                             e.getFilePath(),
                             e.getContent(),
-                            userId
+                            userId,
+                            jwtToken
                     );
                     log.info("Storage request event sent: {}", e.getFilePath());
                     kafkaTemplate.send("file-storage-request-event", "project-"+projectId, fileStoreRequestEvent);

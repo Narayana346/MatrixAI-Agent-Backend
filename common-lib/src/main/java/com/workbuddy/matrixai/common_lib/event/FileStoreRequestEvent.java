@@ -5,5 +5,9 @@ public record FileStoreRequestEvent(
         String sagaId,
         String filePath,
         String content,
-        Long userId
+        Long userId,
+        // Saved file writes run on the Kafka listener thread, which has no JWT in
+        // SecurityContextHolder - threaded through so AuthUtil#runAs can install one
+        // for the @PreAuthorize check on ProjectFileService#saveFile.
+        String jwtToken
 ) {}

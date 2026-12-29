@@ -31,8 +31,9 @@ public class IntelligenceSagaResponseHandler {
                 event.setStatus(ChatEventStatus.CONFIRMED);
                 log.info("Saga {} CONFIRMED", response.sagaId());
             } else {
-                log.warn("Saga {} FAILED. Deleting event.", response.sagaId());
+                log.warn("Saga {} FAILED: {}. Deleting event.", response.sagaId(), response.errorMessage());
                 event.setStatus(ChatEventStatus.FAILED);
+                event.setMetadata(response.errorMessage());
             }
         });
     }

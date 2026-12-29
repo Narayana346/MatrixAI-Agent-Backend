@@ -34,7 +34,13 @@ public class FileTreeContextAdvisor implements StreamAdvisor {
         Long projectId = Long.parseLong(context.getOrDefault("projectId", 0).toString());
         String jwtToken = (String) context.get("jwtToken");
 
+        log.info("Advisor request - FileTreeContextAdvisor - projectId: {}, messages: {}",
+                projectId, request.prompt().getInstructions());
+
         ChatClientRequest augmentedChatClientRequest = augmentRequestWithFileTree(request, projectId, jwtToken);
+
+        log.info("Advisor response - FileTreeContextAdvisor - projectId: {}, messages: {}",
+                projectId, augmentedChatClientRequest.prompt().getInstructions());
 
         return streamAdvisorChain.nextStream(augmentedChatClientRequest);
     }

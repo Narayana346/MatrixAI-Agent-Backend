@@ -2,6 +2,7 @@ package com.workbuddy.matrixai.intelligence_service.repository;
 
 import com.workbuddy.matrixai.intelligence_service.entity.ChatMessage;
 import com.workbuddy.matrixai.intelligence_service.entity.ChatSession;
+import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Query;
 
@@ -16,6 +17,11 @@ public interface ChatMessageRepository extends JpaRepository<ChatMessage, Long> 
             ORDER BY m.createdAt ASC, e.sequenceOrder ASC
             """)
     List<ChatMessage> findByChatSession(ChatSession chatSession);
+
+    // No events join - JpaChatMemory only needs role/content to replay history to the LLM,
+    // and pulling events here would N+1 on every chat turn instead of just the history view.
+    @Query("SELECT m FROM ChatMessage m WHERE m.chatSession = :chatSession")
+    List<ChatMessage> findRecentByChatSession(ChatSession chatSession, Pageable pageable);
 }
 
 

@@ -25,15 +25,16 @@ public class CodeGenerationTools {
             @ToolParam(description = "List of relative paths (e.g., [\"src/App.tsx\"])")
             List<String> paths
     ) {
+        log.info("Tool request - read_files - projectId: {}, paths: {}", projectId, paths);
 
         List<String> result = new ArrayList<>();
 
         for(String path: normalizePaths(paths)) {
             String cleanPath = path.startsWith("/") ? path.substring(1) : path;
 
-            log.info("Requested file: {}", cleanPath);
-
             String content = authUtil.runAs(jwtToken, () -> workspaceClient.getFileContent(projectId, cleanPath));
+
+            log.info("Tool response - read_files - projectId: {}, path: {}, content: {}", projectId, cleanPath, content);
 
             result.add(String.format(
                     "--- START OF FILE: %s ---\n%s\n--- END OF FILE ---",
