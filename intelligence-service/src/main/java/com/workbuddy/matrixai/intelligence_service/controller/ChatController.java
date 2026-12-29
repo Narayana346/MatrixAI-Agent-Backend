@@ -63,9 +63,4 @@ public class ChatController {
 
         return ResponseEntity.ok(chatService.getProjectChatHistory(projectId));
     }
-    @DeleteMapping("/projects/{projectId}/chat-history")
-    public ResponseEntity<Void> deleteChatHistory(@PathVariable Long projectId){
-        chatService.deleteProjectChatHistory(projectId);
-        return ResponseEntity.noContent().build();
-    }
 }

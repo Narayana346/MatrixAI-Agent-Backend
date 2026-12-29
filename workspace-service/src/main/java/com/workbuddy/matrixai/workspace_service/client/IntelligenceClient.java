@@ -7,6 +7,6 @@ import org.springframework.web.bind.annotation.PathVariable;
 @FeignClient(name = "intelligence-service", path = "/intelligence", url="${INTELLIGENCE_SERVICE_URI:}")
 public interface IntelligenceClient {
 
-    @DeleteMapping("/projects/{projectId}/chat-history")
+    @DeleteMapping("/internal/v1/projects/{projectId}/chat-history")
     void deleteProjectChatHistory(@PathVariable("projectId") Long projectId);
 }
