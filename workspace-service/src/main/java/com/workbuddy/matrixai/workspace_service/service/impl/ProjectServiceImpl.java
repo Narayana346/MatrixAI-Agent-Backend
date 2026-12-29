@@ -119,6 +119,7 @@ public class ProjectServiceImpl implements ProjectService {
 //        projectRepository.save(project);
         intelligenceClient.deleteProjectChatHistory(projectId);
         projectFileService.deleteProjectFiles(projectId);
+        projectMemberRepository.deleteByIdProjectId(projectId);
         projectRepository.delete(project);
     }
 

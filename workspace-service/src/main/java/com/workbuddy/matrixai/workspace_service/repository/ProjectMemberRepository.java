@@ -4,6 +4,7 @@ import com.workbuddy.matrixai.common_lib.enums.ProjectRole;
 import com.workbuddy.matrixai.workspace_service.entity.ProjectMember;
 import com.workbuddy.matrixai.workspace_service.entity.ProjectMemberId;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
@@ -15,6 +16,12 @@ import java.util.Optional;
 public interface ProjectMemberRepository extends JpaRepository<ProjectMember, ProjectMemberId> {
 
     List<ProjectMember> findByIdProjectId(Long projectId);
+
+    // Bulk delete (not a derived find-then-remove) so it doesn't load entities into the
+    // same persistence context as the pending Project removal in softDelete.
+    @Modifying
+    @Query("DELETE FROM ProjectMember pm WHERE pm.id.projectId = :projectId")
+    void deleteByIdProjectId(@Param("projectId") Long projectId);
 
     @Query("""
             SELECT pm.projectRole FROM ProjectMember pm
