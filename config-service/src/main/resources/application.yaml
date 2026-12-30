@@ -17,10 +17,19 @@ management:
   endpoints:
     web:
       exposure:
-        include: health,info
+        include: health,info,prometheus
   health:
     config:
       enabled: false
+  metrics:
+    tags:
+      application: ${spring.application.name}
+  tracing:
+    sampling:
+      probability: 1.0
+    export:
+      zipkin:
+        endpoint: http://localhost:9411/api/v2/spans
 ---
 spring:
   config:
@@ -42,3 +51,9 @@ eureka:
     enabled: false
     register-with-eureka: false
     fetch-registry: false
+
+management:
+  tracing:
+    export:
+      zipkin:
+        endpoint: http://zipkin.observability.svc.cluster.local:9411/api/v2/spans

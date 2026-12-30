@@ -1,0 +1,117 @@
+# k8s/observability/11-logstash.yaml
+#
+# Logstash receives container logs shipped by Filebeat over the Beats
+# protocol (port 5044), tags them with their originating service, and
+# writes them into daily indices in Elasticsearch.
+
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: logstash-config
+  namespace: observability
+data:
+  logstash.yml: |
+    http.host: "0.0.0.0"
+    xpack.monitoring.enabled: false
+  pipeline.conf: |
+    input {
+      beats {
+        port => 5044
+      }
+    }
+
+    filter {
+      # Filebeat's add_kubernetes_metadata processor already attaches
+      # kubernetes.* fields (namespace, pod, container, labels.app). Promote
+      # the app label so Kibana/dashboards can filter on a plain "service" field.
+      if [kubernetes][labels][app] {
+        mutate {
+          add_field => { "service" => "%{[kubernetes][labels][app]}" }
+        }
+      } else if [kubernetes][container][name] {
+        mutate {
+          add_field => { "service" => "%{[kubernetes][container][name]}" }
+        }
+      }
+
+      # Spring Boot's default console pattern starts with the ISO timestamp;
+      # pull it out as @timestamp when present, otherwise Logstash's own
+      # ingest time (set by the beats input) is used.
+      grok {
+        match => { "message" => "^%{TIMESTAMP_ISO8601:log_timestamp}" }
+        tag_on_failure => ["_timestamp_grok_failed"]
+      }
+      if [log_timestamp] {
+        date {
+          match => ["log_timestamp", "ISO8601"]
+          target => "@timestamp"
+        }
+      }
+    }
+
+    output {
+      elasticsearch {
+        hosts => ["http://elasticsearch.observability.svc.cluster.local:9200"]
+        index => "matrix-logs-%{+YYYY.MM.dd}"
+      }
+    }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: logstash
+  namespace: observability
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: logstash
+  template:
+    metadata:
+      labels:
+        app: logstash
+    spec:
+      containers:
+        - name: logstash
+          image: docker.elastic.co/logstash/logstash:8.15.3
+          ports:
+            - containerPort: 5044
+              name: beats
+          env:
+            - name: LS_JAVA_OPTS
+              value: "-Xms512m -Xmx512m"
+          resources:
+            requests:
+              cpu: 200m
+              memory: 1Gi
+            limits:
+              cpu: 1000m
+              memory: 1.5Gi
+          volumeMounts:
+            - name: config
+              mountPath: /usr/share/logstash/config/logstash.yml
+              subPath: logstash.yml
+            - name: config
+              mountPath: /usr/share/logstash/pipeline/logstash.conf
+              subPath: pipeline.conf
+          readinessProbe:
+            tcpSocket:
+              port: 5044
+            initialDelaySeconds: 60
+            periodSeconds: 15
+      volumes:
+        - name: config
+          configMap:
+            name: logstash-config
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: logstash
+  namespace: observability
+spec:
+  selector:
+    app: logstash
+  ports:
+    - port: 5044
+      targetPort: 5044

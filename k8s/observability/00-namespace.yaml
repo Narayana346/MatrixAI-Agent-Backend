@@ -1,0 +1,12 @@
+# k8s/observability/00-namespace.yaml
+#
+# Dedicated namespace for the ELK (logs) + Zipkin (traces) + Prometheus/Grafana
+# (metrics) stack, kept separate from matrix-core so observability workloads
+# don't compete with app resource quotas and can be redeployed independently.
+
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: observability
+  labels:
+    name: observability

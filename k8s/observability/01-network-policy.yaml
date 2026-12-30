@@ -1,0 +1,48 @@
+# k8s/observability/01-network-policy.yaml
+#
+# k8s/infra/core-network-policies.yaml locks every pod in matrix-core down to
+# "allow-internal-only": ingress only from other pods inside matrix-core.
+# Prometheus lives in the observability namespace, so without this policy its
+# scrape requests to each service's actuator/prometheus endpoint would be
+# dropped. This must be applied in the matrix-core namespace (it targets pods
+# there), even though the file lives under k8s/observability.
+#
+# No equivalent policy is needed for Zipkin: app pods call OUT to
+# zipkin.observability on port 9411, and matrix-core has no Egress policyType
+# defined, so that direction is already unrestricted. Filebeat reads host log
+# files directly and never talks to app pods over the network either.
+
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-observability-scrape
+  namespace: matrix-core
+spec:
+  podSelector:
+    matchExpressions:
+      - key: app
+        operator: In
+        values:
+          - account-service
+          - api-gateway
+          - config-service
+          - intelligence-service
+          - workspace-service
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: observability
+      ports:
+        - protocol: TCP
+          port: 9050
+        - protocol: TCP
+          port: 8080
+        - protocol: TCP
+          port: 8888
+        - protocol: TCP
+          port: 9030
+        - protocol: TCP
+          port: 9020

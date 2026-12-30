@@ -14,6 +14,10 @@ spec:
     metadata:
       labels:
         app: account-service
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "9050"
+        prometheus.io/path: "/account/actuator/prometheus"
     spec:
       containers:
         - name: account-service

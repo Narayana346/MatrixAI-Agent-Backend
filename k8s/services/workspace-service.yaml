@@ -50,6 +50,10 @@ spec:
     metadata:
       labels:
         app: workspace-service
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "9020"
+        prometheus.io/path: "/workspace/actuator/prometheus"
     spec:
       serviceAccountName: workspace-service-account
       containers:
