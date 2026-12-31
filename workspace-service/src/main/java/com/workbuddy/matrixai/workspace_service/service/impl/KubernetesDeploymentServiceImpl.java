@@ -3,7 +3,9 @@ package com.workbuddy.matrixai.workspace_service.service.impl;
 import com.workbuddy.matrixai.workspace_service.dto.project.DeployResponse;
 import com.workbuddy.matrixai.workspace_service.service.DeploymentService;
 import io.fabric8.kubernetes.api.model.Pod;
+import io.fabric8.kubernetes.api.model.PodBuilder;
 import io.fabric8.kubernetes.client.KubernetesClient;
+import io.fabric8.kubernetes.client.KubernetesClientException;
 import io.fabric8.kubernetes.client.dsl.ExecListener;
 import io.fabric8.kubernetes.client.dsl.ExecWatch;
 import lombok.RequiredArgsConstructor;
@@ -13,6 +15,8 @@ import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Service;
 
 import java.io.ByteArrayOutputStream;
+import java.util.Comparator;
+import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 
@@ -37,6 +41,7 @@ public class KubernetesDeploymentServiceImpl implements DeploymentService {
     private static final String PROJECT_LABEL = "project-id";
     private static final String IDLE = "idle";
     private static final String BUSY = "busy";
+    private static final String TRAFFIC_KEY_PREFIX = "lastseen:project-";
 
     public DeployResponse deploy(Long projectId) {
         // Path-based preview id: proxy routes "/previews/<previewId>/..." to this project's pod
@@ -68,21 +73,109 @@ public class KubernetesDeploymentServiceImpl implements DeploymentService {
                 .orElse(null);
     }
 
-    private DeployResponse claimAndStartNewPod(Long projectId, String previewId, String formattedUrl) {
-        Pod pod = client.pods().inNamespace(namespace)
+    // list() + edit() is not atomic: two concurrent deploys for two different
+    // projects can both list the same idle pod before either's label update lands,
+    // and a blind .edit() just re-fetches and overwrites the labels rather than
+    // failing — so the loser's project-id silently stomps the winner's, and both
+    // projects end up routed to one pod that's only actually running one of them.
+    // lockResourceVersion + replace() makes the claim compare-and-swap: it only
+    // succeeds if the pod's resourceVersion still matches what we listed, so a
+    // losing caller gets a conflict instead of silently stealing/being stolen,
+    // and falls through to try the next idle candidate.
+    private String claimIdlePod(Long projectId) {
+        List<Pod> idleCandidates = client.pods().inNamespace(namespace)
                 .withLabel(POOL_LABEL, IDLE)
+                .list().getItems();
+
+        for (Pod candidate : idleCandidates) {
+            String podName = candidate.getMetadata().getName();
+            Pod claim = new PodBuilder(candidate)
+                    .editMetadata()
+                        .addToLabels(POOL_LABEL, BUSY)
+                        .addToLabels(PROJECT_LABEL, projectId.toString())
+                    .endMetadata()
+                    .build();
+
+            try {
+                client.pods().inNamespace(namespace).withName(podName)
+                        .lockResourceVersion(candidate.getMetadata().getResourceVersion())
+                        .replace(claim);
+                log.info("Claimed idle pod {} for project {}", podName, projectId);
+                return podName;
+            } catch (KubernetesClientException e) {
+                log.debug("Pod {} was claimed concurrently by another deploy; trying next idle candidate", podName);
+            }
+        }
+
+        // Pool exhausted (no idle pod survived the race above): repurpose the busy pod
+        // whose project has gone the longest without real traffic, rather than failing
+        // the deploy outright. A pod that's never served a request yet (still mid npm
+        // install / no lastseen key) is left alone — it's warming up, not idle.
+        return evictLeastRecentlyUsedPod(projectId);
+    }
+
+    private String evictLeastRecentlyUsedPod(Long projectId) {
+        List<Pod> busyCandidates = client.pods().inNamespace(namespace)
+                .withLabel(POOL_LABEL, BUSY)
                 .list().getItems().stream()
-                .findFirst()
-                .orElseThrow(() -> new RuntimeException("No idle runners available. Please scale up the runner-pool."));
+                .filter(pod -> !projectId.toString().equals(pod.getMetadata().getLabels().get(PROJECT_LABEL)))
+                .filter(pod -> lastSeenMillis(pod) != Long.MAX_VALUE)
+                .sorted(Comparator.comparingLong(this::lastSeenMillis))
+                .toList();
 
-        String podName = pod.getMetadata().getName();
-        log.info("Claiming pod {} for project {}", podName, projectId);
+        for (Pod candidate : busyCandidates) {
+            String podName = candidate.getMetadata().getName();
+            String evictedProjectId = candidate.getMetadata().getLabels().get(PROJECT_LABEL);
 
-        client.pods().inNamespace(namespace).withName(podName).edit(p -> {
-            p.getMetadata().getLabels().put(POOL_LABEL, BUSY);
-            p.getMetadata().getLabels().put(PROJECT_LABEL, projectId.toString());
-            return p;
-        });
+            Pod claim = new PodBuilder(candidate)
+                    .editMetadata()
+                        .addToLabels(PROJECT_LABEL, projectId.toString())
+                    .endMetadata()
+                    .build();
+
+            try {
+                client.pods().inNamespace(namespace).withName(podName)
+                        .lockResourceVersion(candidate.getMetadata().getResourceVersion())
+                        .replace(claim);
+            } catch (KubernetesClientException e) {
+                log.debug("Pod {} was claimed/evicted concurrently; trying next LRU candidate", podName);
+                continue;
+            }
+
+            log.info("Runner pool full: evicting idle project {} (pod {}) to serve project {}",
+                    evictedProjectId, podName, projectId);
+
+            // Drop the evicted project's route/traffic state immediately so anyone still
+            // looking at its preview gets a clean 404 (proxy's "spinning up" message) on
+            // their next request instead of silently being served the new project's app.
+            redisTemplate.delete("route:project-" + evictedProjectId);
+            redisTemplate.delete(TRAFFIC_KEY_PREFIX + evictedProjectId);
+            stopRunningProcesses(podName);
+
+            return podName;
+        }
+
+        throw new RuntimeException("No idle runners available and every busy pod is actively in use. Please scale up the runner-pool.");
+    }
+
+    private long lastSeenMillis(Pod pod) {
+        String ownerProjectId = pod.getMetadata().getLabels().get(PROJECT_LABEL);
+        if (ownerProjectId == null) return Long.MAX_VALUE;
+        String value = redisTemplate.opsForValue().get(TRAFFIC_KEY_PREFIX + ownerProjectId);
+        return value == null ? Long.MAX_VALUE : Long.parseLong(value);
+    }
+
+    // The evicted pod's old vite dev server is still bound to port 5173 and the old
+    // "mc mirror --watch" is still syncing the evicted project's bucket into /app — both
+    // must die before claimAndStartNewPod's rm -rf + fresh mirror + npm run dev runs,
+    // or the new dev server fails to bind the port / gets its files raced over.
+    private void stopRunningProcesses(String podName) {
+        execCommand(podName, "runner", "sh", "-c", "pkill -f vite || true");
+        execCommand(podName, "syncer", "sh", "-c", "pkill -f 'mc mirror' || true");
+    }
+
+    private DeployResponse claimAndStartNewPod(Long projectId, String previewId, String formattedUrl) {
+        String podName = claimIdlePod(projectId);
 
         try {
             String initialSyncCmd = String.format("rm -rf /app/* && mc mirror --overwrite myminio/projects/%d/ /app/", projectId);

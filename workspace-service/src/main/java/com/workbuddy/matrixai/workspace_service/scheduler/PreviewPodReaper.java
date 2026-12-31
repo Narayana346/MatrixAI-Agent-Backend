@@ -53,6 +53,7 @@ public class PreviewPodReaper {
 
             if (routeStillActive == null || !routeStillActive) {
                 log.info("Reaping inactive preview pod {} for project {} (route TTL expired)", podName, projectId);
+                redisTemplate.delete("lastseen:project-" + projectId);
                 client.pods().inNamespace(namespace).withName(podName).delete();
             }
         }

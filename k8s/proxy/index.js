@@ -27,6 +27,15 @@ const proxy = httpProxy.createProxyServer({
 async function getTarget(previewId) {
     try {
         const targetIpOrSvc = await redis.get(`route:${previewId}`);
+        if (targetIpOrSvc) {
+            // Lets workspace-service pick a true least-recently-used pod to evict when
+            // the runner pool is full, instead of only going by deploy/redeploy recency.
+            // Fire-and-forget: a missed update just makes this preview look slightly
+            // more evictable than it really is, never wrongly protected.
+            redis.set(`lastseen:${previewId}`, Date.now()).catch((err) => {
+                console.error(`Failed to update lastseen for ${previewId}:`, err.message);
+            });
+        }
         return targetIpOrSvc || null;
     } catch (err) {
         console.error('Redis Error:', err);
