@@ -19,6 +19,8 @@ import org.springframework.util.StringUtils;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * Backs Spring AI's conversation history with the chat_messages table that
@@ -35,6 +37,15 @@ import java.util.List;
 @Slf4j
 @Component
 public class JpaChatMemory implements ChatMemory {
+
+    // Full content once emitted inline via a <file> tag (the create-new-file fallback - see
+    // PromptUtils) has already been written to storage; replaying it verbatim on every later
+    // turn would resend that whole file as input tokens forever. Collapse it to a placeholder
+    // instead - read_files can still fetch the real content if a later turn actually needs it.
+    private static final Pattern FILE_TAG_PATTERN = Pattern.compile(
+            "(<file path=\"([^\"]*)\">)([\\s\\S]*?)(</file>)",
+            Pattern.CASE_INSENSITIVE
+    );
 
     private final ChatSessionRepository chatSessionRepository;
     private final ChatMessageRepository chatMessageRepository;
@@ -98,9 +109,21 @@ public class JpaChatMemory implements ChatMemory {
             return new UserMessage(chatMessage.getContent());
         }
         if (chatMessage.getRole() == MessageRole.ASSISTANT) {
-            return new AssistantMessage(chatMessage.getContent());
+            return new AssistantMessage(compactFileTags(chatMessage.getContent()));
         }
         return null;
+    }
+
+    private static String compactFileTags(String content) {
+        Matcher matcher = FILE_TAG_PATTERN.matcher(content);
+        StringBuilder result = new StringBuilder();
+        while (matcher.find()) {
+            String path = matcher.group(2);
+            matcher.appendReplacement(result, Matcher.quoteReplacement(
+                    "<file path=\"" + path + "\">[already written earlier this conversation - call read_files to view it]</file>"));
+        }
+        matcher.appendTail(result);
+        return result.toString();
     }
 
     /**

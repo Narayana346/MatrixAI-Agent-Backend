@@ -14,6 +14,7 @@ import io.minio.GetObjectArgs;
 import io.minio.ListObjectsArgs;
 import io.minio.MinioClient;
 import io.minio.PutObjectArgs;
+import io.minio.RemoveObjectArgs;
 import io.minio.RemoveObjectsArgs;
 import io.minio.Result;
 import io.minio.messages.DeleteError;
@@ -114,6 +115,28 @@ public class ProjectFileServiceImpl implements ProjectFileService {
             throw new RuntimeException("File save failed", e);
         }
 
+    }
+
+    @Override
+    @Transactional
+    @PreAuthorize("@security.canEditProject(#projectId)")
+    public void deleteFile(Long projectId, String path) {
+        String cleanPath = path.startsWith("/") ? path.substring(1) : path;
+        String objectKey = projectId + "/" + cleanPath;
+
+        try {
+            minioClient.removeObject(
+                    RemoveObjectArgs.builder()
+                            .bucket(projectBucket)
+                            .object(objectKey)
+                            .build());
+
+            projectFileRepository.deleteByProjectIdAndPath(projectId, cleanPath);
+            log.info("Deleted file: {}", objectKey);
+        } catch (Exception e) {
+            log.error("Failed to delete file {}/{}", projectId, cleanPath, e);
+            throw new RuntimeException("File delete failed", e);
+        }
     }
 
     @Override

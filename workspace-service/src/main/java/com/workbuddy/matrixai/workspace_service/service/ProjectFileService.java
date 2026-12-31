@@ -11,5 +11,7 @@ public interface ProjectFileService {
 
     void saveFile(Long projectId, String filePath, String fileContent);
 
+    void deleteFile(Long projectId, String path);
+
     void deleteProjectFiles(Long projectId);
 }

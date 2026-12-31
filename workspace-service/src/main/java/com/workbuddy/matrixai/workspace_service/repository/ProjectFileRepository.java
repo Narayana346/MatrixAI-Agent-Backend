@@ -15,6 +15,8 @@ public interface ProjectFileRepository extends JpaRepository<ProjectFile, Long> 
 
     List<ProjectFile> findByProjectId(Long projectId);
 
+    void deleteByProjectIdAndPath(Long projectId, String path);
+
     // Bulk delete instead of a derived find-then-remove: loading these entities into the
     // same persistence context as a pending Project removal (softDelete) makes Hibernate
     // flush a bogus UPDATE ... project_id=NULL before the deletes, which fails the NOT NULL

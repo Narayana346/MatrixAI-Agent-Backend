@@ -25,6 +25,12 @@ import java.util.Map;
 @RequiredArgsConstructor
 public class FileTreeContextAdvisor implements StreamAdvisor {
 
+    // Caps how many paths get injected into every single turn's prompt unconditionally.
+    // Beyond this, the per-turn cost of this advisor would grow with project size even on
+    // turns that have nothing to do with most of those files - list_files/read_files can
+    // still reach the rest on demand.
+    private static final int MAX_FILES_IN_CONTEXT = 150;
+
     private final WorkspaceClient workspaceClient;
     private final AuthUtil authUtil;
 
@@ -66,8 +72,7 @@ public class FileTreeContextAdvisor implements StreamAdvisor {
         }
 
         List<FileNode> fileTree = authUtil.runAs(jwtToken, () -> workspaceClient.getFileTree(projectId)).files();
-        String fileTreeContext = "\n\n ---- FILE_TREE ----\n"+fileTree.toString();
-        allMessages.add(new SystemMessage(fileTreeContext));
+        allMessages.add(new SystemMessage(buildFileTreeContext(fileTree)));
 
         allMessages.addAll(userMessages);
 
@@ -77,6 +82,17 @@ public class FileTreeContextAdvisor implements StreamAdvisor {
                 .build();
     }
 
+
+    private String buildFileTreeContext(List<FileNode> fileTree) {
+        if (fileTree.size() <= MAX_FILES_IN_CONTEXT) {
+            return "\n\n ---- FILE_TREE ----\n" + fileTree;
+        }
+
+        List<FileNode> shown = fileTree.subList(0, MAX_FILES_IN_CONTEXT);
+        int remaining = fileTree.size() - MAX_FILES_IN_CONTEXT;
+        return "\n\n ---- FILE_TREE (showing " + MAX_FILES_IN_CONTEXT + " of " + fileTree.size() + " files) ----\n"
+                + shown + "\n...and " + remaining + " more files - use list_files or read_files to reach them.";
+    }
 
     @Override
     public String getName() {
